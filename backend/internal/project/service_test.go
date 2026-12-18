@@ -9859,6 +9859,33 @@ func TestProjectTagSummaryDoesNotMutateSharedReferenceResults(t *testing.T) {
 	require.True(t, known["example:3.1.0"].HasUpdate)
 }
 
+func TestProjectTagSummaryKeepsTargetWhenOnlyOneCheckResolvedItsDigest(t *testing.T) {
+	services := []types.ProjectRuntimeService{{ContainerID: "preview", Image: "example:3.8.0"}, {ContainerID: "runtime", Image: "example:3.8.0"}}
+	for _, tt := range []struct {
+		name           string
+		previewVersion string
+		previewDigest  string
+		runtimeDigest  string
+		wantVersion    string
+		wantDigest     string
+	}{
+		{name: "preview without digest", previewVersion: "3.8.2", runtimeDigest: "sha256:new", wantVersion: "3.8.2", wantDigest: "sha256:new"},
+		{name: "runtime without digest", previewVersion: "3.8.2", previewDigest: "sha256:new", wantVersion: "3.8.2", wantDigest: "sha256:new"},
+		{name: "different digests", previewVersion: "3.8.2", previewDigest: "sha256:old", runtimeDigest: "sha256:new"},
+		{name: "different versions", previewVersion: "3.9.0", runtimeDigest: "sha256:new"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			merged := projectdetails.MergeProjectContainerUpdateInfo(nil, services, map[string]*types.ImageUpdateInfo{
+				"preview": {HasUpdate: true, UpdateType: "tag", LatestVersion: tt.previewVersion, LatestDigest: tt.previewDigest},
+				"runtime": {HasUpdate: true, UpdateType: "tag", LatestVersion: "3.8.2", LatestDigest: tt.runtimeDigest},
+			})["example:3.8.0"]
+			require.True(t, merged.HasUpdate)
+			require.Equal(t, tt.wantVersion, merged.LatestVersion)
+			require.Equal(t, tt.wantDigest, merged.LatestDigest)
+		})
+	}
+}
+
 func TestCountProjectsWithPendingTagUpdatesUsesRuntimeContainers(t *testing.T) {
 	db := setupProjectTestDB(t)
 	settingsService, err := newSettingsServiceForTest(t, t.Context(), db)

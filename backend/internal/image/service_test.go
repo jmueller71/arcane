@@ -873,6 +873,10 @@ func TestImageServiceContainerTagUpdatesStayScoped(t *testing.T) {
 			require.Equal(t, tt.wantBlocked, aggregate.BlockedReason != nil)
 		})
 	}
+	single := buildUpdateMap(records[:2])["shared-image"]
+	require.NotNil(t, single.LatestVersion, "a target every pending update agrees on is kept")
+	require.Equal(t, firstTarget, *single.LatestVersion)
+	require.Equal(t, "tag", single.UpdateType)
 	for _, currentLabels := range []map[string]string{
 		{},
 		{"com.getarcaneapp.arcane.updater.strategy": "digest"},

@@ -270,6 +270,16 @@ func Logs(ctx context.Context, dockerHost, projectName string, logsChan chan<- s
 	return nil
 }
 
+// sameUpdateTarget reports whether two checks found the same target. Project checks do not resolve
+// the digest of a newer tag while container checks do, so a missing digest is not a disagreement there.
+func sameUpdateTarget(a, b *types.ImageUpdateInfo) bool {
+	if a.UpdateType != b.UpdateType || a.LatestVersion != b.LatestVersion {
+		return false
+	}
+	return a.LatestDigest == b.LatestDigest ||
+		(a.UpdateType == imageupdateInternal.UpdateTypeTag && a.LatestVersion != "" && (a.LatestDigest == "" || b.LatestDigest == ""))
+}
+
 func MergeProjectContainerUpdateInfo(base map[string]*types.ImageUpdateInfo, services []types.ProjectRuntimeService, scoped map[string]*types.ImageUpdateInfo) map[string]*types.ImageUpdateInfo {
 	result := make(map[string]*types.ImageUpdateInfo, len(base))
 	maps.Copy(result, base)
@@ -298,31 +308,16 @@ func MergeProjectContainerUpdateInfo(base map[string]*types.ImageUpdateInfo, ser
 			continue
 		}
 		previous := kit.Ternary(seen[imageRef], result[imageRef], info)
+		sameTarget := sameUpdateTarget(previous, info)
 		result[imageRef] = &types.ImageUpdateInfo{ //exhaustruct:enforce
-			CheckTime: kit.Ternary(previous.CheckTime.After(info.CheckTime), previous.CheckTime, info.CheckTime),
-			UpdateType: kit.Ternary(
-				previous.LatestVersion != info.LatestVersion || previous.LatestDigest != info.LatestDigest || previous.UpdateType != info.UpdateType,
-				"",
-				info.UpdateType,
-			),
+			CheckTime:      kit.Ternary(previous.CheckTime.After(info.CheckTime), previous.CheckTime, info.CheckTime),
+			UpdateType:     kit.Ternary(sameTarget, info.UpdateType, ""),
 			CurrentVersion: info.CurrentVersion,
-			LatestVersion: kit.Ternary(
-				previous.LatestVersion != info.LatestVersion || previous.LatestDigest != info.LatestDigest || previous.UpdateType != info.UpdateType,
-				"",
-				info.LatestVersion,
-			),
-			CurrentDigest: info.CurrentDigest,
-			LatestDigest: kit.Ternary(
-				previous.LatestVersion != info.LatestVersion || previous.LatestDigest != info.LatestDigest || previous.UpdateType != info.UpdateType,
-				"",
-				info.LatestDigest,
-			),
+			LatestVersion:  kit.Ternary(sameTarget, info.LatestVersion, ""),
+			CurrentDigest:  info.CurrentDigest,
+			LatestDigest:   kit.Ternary(sameTarget, cmp.Or(info.LatestDigest, previous.LatestDigest), ""),
 			CurrentCreated: info.CurrentCreated,
-			LatestCreated: kit.Ternary(
-				previous.LatestVersion != info.LatestVersion || previous.LatestDigest != info.LatestDigest || previous.UpdateType != info.UpdateType,
-				nil,
-				info.LatestCreated,
-			),
+			LatestCreated:  kit.Ternary(sameTarget, cmp.Or(info.LatestCreated, previous.LatestCreated), nil),
 			Error:          cmp.Or(info.Error, previous.Error),
 			BlockedReason:  cmp.Or(info.BlockedReason, previous.BlockedReason),
 			AuthMethod:     info.AuthMethod,

@@ -1474,16 +1474,42 @@ func buildUpdateMap(records []imageupdateInternal.ImageUpdateRecord) map[string]
 			unblocked[cmp.Or(record.ImageID, record.ID)] = true
 		}
 	}
+	// A shared image can have several container policies and target tags, so only a target
+	// every pending update agrees on is kept; a nil entry marks a disagreement.
+	targets := map[string]*imageupdateInternal.ImageUpdateRecord{}
+	for i := range records {
+		record := &records[i]
+		if !record.HasUpdate {
+			continue
+		}
+		imageID := cmp.Or(record.ImageID, record.ID)
+		target, seen := targets[imageID]
+		switch {
+		case !seen:
+			targets[imageID] = record
+		case target != nil && (target.UpdateType != record.UpdateType ||
+			kit.FromPtr(target.LatestVersion) != kit.FromPtr(record.LatestVersion) ||
+			kit.FromPtr(target.LatestDigest) != kit.FromPtr(record.LatestDigest)):
+			targets[imageID] = nil
+		}
+	}
 	for i := range records {
 		record := &records[i]
 		if record.ImageID == "" || !record.HasUpdate {
 			continue
 		}
-		// A shared image can have several container policies and target tags.
+		target := kit.FromPtr(targets[record.ImageID])
 		updateMap[record.ImageID] = &imageupdateInternal.ImageUpdateRecord{
-			ID:            record.ImageID,
-			HasUpdate:     true,
-			BlockedReason: kit.Ternary(unblocked[record.ImageID], nil, record.BlockedReason),
+			ID:             record.ImageID,
+			HasUpdate:      true,
+			UpdateType:     target.UpdateType,
+			CurrentVersion: target.CurrentVersion,
+			LatestVersion:  target.LatestVersion,
+			CurrentDigest:  target.CurrentDigest,
+			LatestDigest:   target.LatestDigest,
+			CurrentCreated: target.CurrentCreated,
+			LatestCreated:  target.LatestCreated,
+			BlockedReason:  kit.Ternary(unblocked[record.ImageID], nil, record.BlockedReason),
 			CheckTime: func() time.Time {
 				if existing := updateMap[record.ImageID]; existing != nil && existing.CheckTime.After(record.CheckTime) {
 					return existing.CheckTime
